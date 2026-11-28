@@ -1,0 +1,16 @@
+numpy
+pandas
+scipy
+scikit-learn
+xgboost
+tslearn
+pyyaml
+matplotlib
+joblib
+tabulate
+Cython            # needed to build pymrmr
+# pymrmr          # install separately: pip install --no-build-isolation pymrmr
+opencv-python     # only for seeing_red/signal_extractor.py (videos -> extracted/)
+torch>=2.1        # DaLiA / foundation models
+dotmap
+tqdm
