@@ -1,0 +1,186 @@
+### params_v2.yaml -- upgraded configuration for code_v2.
+###
+### Every change from the original params.yaml is commented inline with WHY
+### it changed. Sections with no comment are unchanged from v1.
+
+beat_detection:
+- name: hb_argrelmin
+  params:
+    max_bpm: 101       # fallback ceiling only, used when adaptive_max_bpm: false
+    order: 2
+    smooth_window_size: 13
+    adaptive_max_bpm: true   # UPGRADE (v2, see signal_beat_separation.py): estimate
+                              # the refractory-period ceiling from THIS session's own
+                              # dominant FFT frequency instead of one fixed global
+                              # constant. Set to `false` to reproduce exact v1 behavior.
+beat_separation:
+- name: hb_argrelmin
+  params:
+    max_bpm: 101
+    order: 2
+    # UPGRADE (v2): beat separation now runs on the CHROM-combined signal
+    # (see signal_extractor.py's chrom_mean, de Haan & Jeanne 2013) instead
+    # of plain single-channel luma. To A/B against v1 exactly, change this
+    # back to: luma_mean>roll_avg>sub>lpf>cut_start
+    processed_column_name: chrom_mean>roll_avg>sub>lpf>cut_start
+    smooth_window_size: 13
+    adaptive_max_bpm: true
+classification:
+  classifiers:
+  - aggregation: mean
+    name: svm_1
+    params:
+      gamma: auto
+      kernel: rbf
+      # UPGRADE (v2): nu=0.5 in v1 tells OneClassSVM to expect up to 50% of
+      # ENROLLMENT data to be outliers -- but enrollment data is, by
+      # construction, all genuine samples from the legitimate user. A high
+      # nu makes the decision boundary unnecessarily loose. nu=0.1 (the
+      # commonly recommended starting point, reflecting a small expected
+      # fraction of noisy/borderline enrollment beats rather than "half the
+      # enrollment set is fraudulent") gives a tighter, more principled
+      # boundary.
+      nu: 0.1
+  - aggregation: median
+    name: isolationforest
+    params:
+      # UPGRADE (v2): same reasoning as nu above -- contamination=0.5 is an
+      # unusually permissive assumption for one-class enrollment data.
+      # contamination=0.1 matches scikit-learn's own suggested default range
+      # and the nu change above, for consistency between the two classifiers.
+      contamination: 0.1
+      # UPGRADE (v2): more trees reduces variance in IsolationForest's
+      # anomaly-score estimates (a well-established ensemble-averaging
+      # property -- more independent estimators lower the variance of the
+      # aggregate). 100 is scikit-learn's own library default, vs the
+      # original's manually-lowered 50.
+      n_estimators: 100
+      # UPGRADE (v2): fixes IsolationForest's internal tree randomness so
+      # results are reproducible run-to-run. In v1, NEITHER this classifier
+      # NOR StratifiedKFold NOR any of the shuffle()/np.random.choice() calls
+      # in classify.py had a random_state set -- meaning even the original
+      # authors re-running their own code would not exactly reproduce their
+      # own published numbers. See classify.py for the matching code-level
+      # seeding of everything else.
+      random_state: 42
+extractor:
+- functions:
+  - luma_component_mean
+  name: luma_mean
+  parameters:
+    initial_skip_seconds: 0
+- functions:
+  - red_channel_mean
+  name: r_ch_mean
+  parameters:
+    initial_skip_seconds: 0
+- functions:
+  - chrom_mean
+  name: chrom_mean
+  parameters:
+    initial_skip_seconds: 0
+  # UPGRADE (v2): CHROM (de Haan & Jeanne, 2013) multi-channel rPPG signal,
+  # kept alongside luma_mean/r_ch_mean (not replacing them) so both are
+  # available for direct ablation comparison. See signal_extractor.py.
+feature_extractor:
+- name: f_cheating
+  params: {}
+- name: f_widths
+  params:
+    interp_dim: 200
+    widths_at:
+    - 5
+    - 10
+    - 15
+    - 20
+    - 25
+    - 30
+    - 35
+    - 40
+    - 45
+    - 50
+    - 55
+    - 60
+    - 65
+    - 70
+    - 75
+    - 80
+    - 85
+    - 90
+    - 95
+- name: f_fft
+  params:
+    interp_dim: 200
+- name: f_fiducial_points
+  params:
+    interp_dim: 200
+feature_selection1:
+  f_fft:
+    name: pca
+    params:
+      explained_v: 0.99
+      n_components: 100
+      prefix: fft
+      scale: false
+      scaler: false
+  f_widths:
+    name: pca
+    params:
+      explained_v: 0.99
+      n_components: 15
+      prefix: widths
+      scale: false
+      scaler: false
+feature_selection2:
+- name: mRMR
+  params:
+    retain_ratio: .6
+    method: MIQ
+    n_bins: 100
+    outliers: true
+- name: rmi
+  params:
+    min_rmi: null
+    outliers: true
+    retain_ratio: .6
+frame_rate: 240
+preprocessor:
+  filter_chains:
+  - flist:
+    - name: roll_avg
+      params:
+        window_size_seconds: 1.01
+    - name: sub
+      params: {}
+    - name: lpf
+      params:
+        filter_order: 2
+        low: 4
+    - name: cut_start
+      params:
+        seconds: 3
+    name: chain2
+  - flist:
+    - name: cut_start
+      params:
+        seconds: 3
+    - name: hpf
+      params:
+        cutoff: 0.5
+        order: 1
+    - name: bpf_bpm
+      params:
+        multiplier: 3
+        mincut: 0.01
+        order: 1
+    name: dynamic_bpm
+  sources:
+  - luma_mean
+  # UPGRADE (v2): chrom_mean added so it runs through the same filter chains
+  # as luma_mean (the pipeline applies every listed source to every chain
+  # automatically -- see signal_preprocessor.py's main loop). luma_mean is
+  # deliberately kept in this list too, purely so its filtered output is
+  # still available on disk for side-by-side comparison; only chrom_mean is
+  # actually used downstream (see beat_separation's processed_column_name
+  # above).
+  - chrom_mean
